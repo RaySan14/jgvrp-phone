@@ -1383,7 +1383,5 @@ if (window.parent === window) {
   setTimeout(() => notify('Phone', DEMO ? 'Demo mode. Click the top bar to minimize.' : 'Connected'), 600);
 }
 </script>
-<style>body{background:radial-gradient(circle at 50% 30%,#2b2f3a,#0d0e12)}</style>
-<script>addEventListener('load',()=>{postMessage({type:'phone:setState',state:'open'},'*');setTimeout(()=>{unlock()},300);addEventListener('resize',applySettings)});</script>
 </body>
 </html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Ponsel JGVRP</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:transparent;overflow:hidden;font:14px -apple-system,"Segoe UI",sans-serif;color:#fff}
+#phone{position:fixed;right:10px;bottom:10px;width:300px;height:620px;padding:7px;border-radius:52px;background:#5a1a2b;transition:translate .25s;zoom:var(--z,1)}
+#phone.minimized{translate:0 520px}#phone.closed{translate:0 660px}
+.screen{height:100%;border-radius:46px;overflow:hidden;display:flex;flex-direction:column;background:url(wallpaper.jpg) center/cover,linear-gradient(165deg,#2a0b16,#7b2740 55%,#d58a86)}
+header{display:flex;justify-content:space-between;align-items:center;padding:13px 24px;font-weight:600;cursor:pointer}
+header i{width:64px;height:22px;border-radius:20px;background:#000}
+#toast{min-height:18px;padding:0 16px;text-align:center;font-size:12px}
+main{flex:1;overflow:auto;padding:6px 14px}
+h3{margin:6px 0 10px}
+button,input{font:inherit;color:#fff;border:0;border-radius:12px;padding:9px 12px;background:rgba(0,0,0,.45)}
+button{cursor:pointer}input{width:100%;margin-bottom:8px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.grid button{height:74px;background:rgba(255,255,255,.2);font-size:12px}
+.grid b{display:block;font-size:24px}
+.row{display:block;width:100%;text-align:left;margin-bottom:6px;overflow-wrap:anywhere}
+img{width:100%;border-radius:12px;margin-bottom:8px}
+iframe{width:100%;aspect-ratio:16/9;border:0}
+footer{text-align:center;padding:8px}footer button{width:110px;height:7px;padding:0;background:#fff}
+</style>
+</head>
+<body>
+<div id="phone"><div class="screen">
+<header><span id="time"></span><i></i><span>5G 🔋</span></header>
+<div id="toast"></div>
+<main id="view"></main>
+<footer><button id="home" aria-label="Beranda"></button></footer>
+</div></div>
+<script>
+const API='https://api-v.jg-rp.com';
+const token=new URLSearchParams(location.search).get('token');
+const $=id=>document.getElementById(id), view=$('view'), phone=$('phone');
+let page='home', thread=null, sock, wait=1000;
+
+function el(tag,text,fn,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(fn)e.onclick=fn;if(cls)e.className=cls;view.appendChild(e);return e}
+const field=ph=>{const i=el('input');i.placeholder=ph;return i};
+const toast=t=>{$('toast').textContent=t||'';setTimeout(()=>$('toast').textContent='',5000)};
+
+async function api(path,method='GET',body){
+  const headers={Accept:'application/json',Authorization:'Basic '+btoa(token+':')};
+  if(body)headers['Content-Type']='application/json';
+  const r=await fetch(API+'/phone/'+path,{method,headers,body:body&&JSON.stringify(body)});
+  if(r.status===401)throw Error('Sesi habis, buka ulang ponsel');
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.success===false)throw Error(d.message||'Gagal ('+r.status+')');
+  return d;
+}
+const run=f=>Promise.resolve().then(f).catch(e=>toast(e.message));
+
+const apps={
+ contacts:['📒','Kontak',async()=>{
+  const d=await api('contacts');
+  const n=field('Nama'),no=field('Nomor');
+  el('button','Simpan kontak',()=>run(async()=>{await api('contacts','POST',{name:n.value,number:no.value});open('contacts')}));
+  d.contacts.forEach(c=>el('button',c.name+' · '+c.number,()=>open('dial',c.number),'row'));
+ }],
+ dial:['📞','Telepon',async num=>{
+  const n=field('Nomor tujuan');n.value=num||'';
+  const act=(label,path,body)=>el('button',label,()=>run(async()=>{const d=await api('dialer/'+path,'POST',body&&body());toast(d.message||label)}),'row');
+  act('Panggil','call',()=>({number:n.value}));act('Jawab','answer');act('Tolak','decline');act('Akhiri','hangup');
+ }],
+ messages:['💬','Pesan',async()=>{
+  const no=field('Nomor baru');
+  el('button','Mulai chat',()=>run(async()=>{const d=await api('messages/conversations','POST',{number:no.value});open('chat',d.conversation.id)}));
+  const d=await api('messages/conversations');
+  d.conversations.forEach(c=>el('button',(c.name||c.number||'Grup')+(c.unread?' ('+c.unread+')':'')+'\n'+(c.lastMessage||''),()=>open('chat',c.id),'row').style.whiteSpace='pre-line');
+ }],
+ chat:[null,'Obrolan',async id=>{
+  thread=id;
+  const base='messages/conversations/'+id;
+  const d=await api(base+'/messages?limit=50');
+  d.messages.forEach(m=>el('p',(m.sender==='self'?'Kamu: ':(m.senderName||'Dia')+': ')+(m.text||'['+m.type+']'),null,'row'));
+  const t=field('Tulis pesan, lalu Enter');
+  t.onkeydown=e=>{if(e.key==='Enter'&&t.value)run(async()=>{await api(base+'/messages','POST',{text:t.value});open('chat',id)})};
+  view.scrollTop=view.scrollHeight;
+  run(()=>api(base+'/read','POST'));
+ }],
+ bank:['🏦','Bank',async()=>{
+  const {account:a}=await api('bank/account');
+  el('p','Rekening '+a.accountNumber);el('h3','Saldo '+(a.currency||'$')+' '+a.balance.toLocaleString('id-ID'));
+  const to=field('Rekening tujuan'),amt=field('Nominal'),ref=field('Keterangan (opsional)');
+  let armed='';
+  const b=el('button','Transfer',()=>run(async()=>{
+   const amount=Number(amt.value),key=to.value+'|'+amount;
+   if(!to.value||!(amount>0))throw Error('Isi tujuan dan nominal');
+   if(armed!==key){armed=key;b.textContent='Tekan lagi: kirim '+amount+' ke '+to.value;return}
+   armed='';b.disabled=true;
+   try{await api('bank/transfers','POST',{to:to.value,amount,reference:ref.value});open('bank')}finally{b.disabled=false}
+  }));
+ }],
+ mechanic:['🔧','Mechanic',()=>service('mechanic')],
+ taxi:['🚕','Taxi',()=>service('taxi')],
+ lsnn:['🎙️','LSNN',()=>service('lsnn')],
+ ads:['📢','Ads',async()=>{
+  const t=field('Teks iklan (VIP, 5-200 huruf)');
+  el('button','Pasang iklan',()=>run(async()=>{await api('ads','POST',{text:t.value});open('ads')}));
+  (await api('ads')).ads.forEach(a=>el('p',a.author+': '+a.text,null,'row'));
+ }],
+ gallery:['🖼️','Galeri',async()=>{
+  (await api('gallery/photos?limit=30')).photos.forEach(p=>el('img').src=p.thumbnail||p.url);
+ }],
+ youtube:['▶️','YouTube',async()=>{
+  const q=field('Tempel link YouTube, lalu Enter'),f=el('iframe');f.allow='autoplay; encrypted-media';
+  q.onkeydown=e=>{const m=q.value.match(/(?:v=|youtu\.be\/|live\/|shorts\/)([\w-]{11})/);if(e.key==='Enter'&&m)f.src='https://www.youtube.com/embed/'+m[1]+'?autoplay=1'};
+ }]
+};
+async function service(s){
+ const d=await api(s+'/members');
+ el('p','Petugas on-duty: '+d.members.length);
+ el('button','Panggil',()=>run(async()=>{await api(s+'/call','POST');toast('Panggilan terkirim')}),'row');
+}
+function open(p,arg){
+ page=p;thread=null;view.textContent='';
+ if(p==='home'){const g=el('div',null,null,'grid');
+  for(const [k,[icon,name]] of Object.entries(apps))if(icon){const b=el('button',name,()=>open(k));const s=document.createElement('b');s.textContent=icon;b.prepend(s);g.appendChild(b)}
+  return}
+ el('h3',apps[p][1]);
+ if(!token&&p!=='youtube')return el('p','Token tidak ada. Buka lewat /phoneurl di dalam game.');
+ run(()=>apps[p][2](arg));
+}
+
+function setState(s,notify){phone.className=s;if(notify)parent.postMessage({type:'phone:state',state:s},'*')}
+addEventListener('message',e=>{if(e.source===parent&&e.data&&e.data.type==='phone:setState')setState(e.data.state)});
+document.querySelector('header').onclick=()=>setState(phone.className==='open'?'minimized':'open',true);
+$('home').onclick=()=>open('home');
+
+function connect(){
+ sock=new WebSocket(API.replace('https','wss')+'/phone/ws?token='+encodeURIComponent(token));
+ sock.onopen=()=>wait=1000;
+ sock.onmessage=e=>{
+  const m=JSON.parse(e.data);if(m.type!=='event')return;
+  const d=m.data||{};
+  if(m.event==='notifications.show'){toast(d.app+': '+d.message);if(phone.className==='closed')setState('minimized')}
+  if(m.event==='dialer.callState'){const c=d.call;toast('Telepon '+c.state+': '+(c.name||c.number));if(c.state==='incoming'){setState('open',true);open('dial',c.number)}}
+  if(m.event==='messages.received'){toast('Pesan baru');if(thread===d.conversationId)open('chat',thread)}
+ };
+ sock.onclose=e=>{if(e.code===4401)return toast('Sesi habis, buka ulang ponsel');setTimeout(connect,wait);wait=Math.min(wait*2,30000)};
+}
+setInterval(()=>{if(sock&&sock.readyState===1)sock.send('{"type":"ping"}')},25000);
+
+const fit=()=>phone.style.setProperty('--z',Math.min(1,(innerHeight-20)/620));
+addEventListener('resize',fit);fit();
+const tick=()=>$('time').textContent=new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
+tick();setInterval(tick,10000);
+setState(parent===window?'open':'closed');
+open('home');
+if(token)connect();
+</script>
+</body>
+</html>
